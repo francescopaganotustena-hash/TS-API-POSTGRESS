@@ -20,6 +20,8 @@ import {
   writeLocalResource,
   writeLocalResourceChunked,
 } from "./_syncStore";
+import fs from "fs";
+import path from "path";
 
 type SearchItem = {
   propertyName: string;
@@ -57,6 +59,8 @@ const RESOURCE_SCOPE_JOB_PREFIX = "sync_resource";
 const DEFAULT_TIMEOUT_MS = 300_000;
 const DEFAULT_INCREMENTAL_OVERLAP_HOURS = 24;
 const BULK_FLUSH_EVERY_PAGES = 50;
+const CONFIG_FILE = path.join(process.cwd(), "data", "config.json");
+const SYNC_CONTEXT_FILE = path.join(process.cwd(), "data", "sync-context.json");
 const cancellationRequests = new Set<string>();
 interface GestionaleHeadersOptions {
   authScope: string;
@@ -64,11 +68,141 @@ interface GestionaleHeadersOptions {
   password?: string;
 }
 
+type RuntimeGestionaleConfig = {
+  apiUrl: string;
+  authScope: string;
+  username?: string;
+  password?: string;
+};
+
+type SyncServerContext = {
+  sourceKey: string;
+  updatedAt: string;
+};
+
 class SyncCancellationError extends Error {
   constructor(message = "Sincronizzazione annullata") {
     super(message);
     this.name = "SyncCancellationError";
   }
+}
+
+function getRuntimeGestionaleConfig(): RuntimeGestionaleConfig {
+  try {
+    if (fs.existsSync(CONFIG_FILE)) {
+      const content = fs.readFileSync(CONFIG_FILE, "utf-8");
+      const parsed = JSON.parse(content) as unknown;
+      if (parsed && typeof parsed === "object") {
+        const obj = parsed as Record<string, unknown>;
+        if (Array.isArray(obj.servers) && typeof obj.activeServerId === "string") {
+          const active = obj.servers.find((server) => {
+            if (!server || typeof server !== "object") return false;
+            const row = server as Record<string, unknown>;
+            return row.id === obj.activeServerId;
+          }) as Record<string, unknown> | undefined;
+
+          const apiUrl = typeof active?.apiUrl === "string" ? active.apiUrl.trim() : "";
+          const username = typeof active?.username === "string" ? active.username.trim() : "";
+          const password = typeof active?.password === "string" ? active.password : "";
+          const authScope = typeof active?.authScope === "string" ? active.authScope.trim() : "1";
+
+          if (apiUrl) {
+            return {
+              apiUrl,
+              authScope: authScope || "1",
+              username: username || undefined,
+              password: password || undefined,
+            };
+          }
+        }
+      }
+    }
+  } catch {
+    // fallback env
+  }
+
+  const apiUrl = process.env.GESTIONALE_API_URL?.trim() ?? "";
+  return {
+    apiUrl,
+    authScope: process.env.GESTIONALE_AUTH_SCOPE?.trim() || "1",
+    username: process.env.GESTIONALE_USERNAME?.trim() || undefined,
+    password: process.env.GESTIONALE_PASSWORD || undefined,
+  };
+}
+
+function buildRuntimeSourceKey(config: RuntimeGestionaleConfig): string {
+  return [
+    config.apiUrl.trim().toLowerCase(),
+    (config.authScope || "1").trim(),
+    (config.username || "").trim().toLowerCase(),
+  ].join("|");
+}
+
+function readSyncServerContext(): SyncServerContext | null {
+  try {
+    if (!fs.existsSync(SYNC_CONTEXT_FILE)) return null;
+    const raw = fs.readFileSync(SYNC_CONTEXT_FILE, "utf-8");
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== "object") return null;
+    const obj = parsed as Record<string, unknown>;
+    const sourceKey = typeof obj.sourceKey === "string" ? obj.sourceKey.trim() : "";
+    const updatedAt = typeof obj.updatedAt === "string" ? obj.updatedAt : new Date().toISOString();
+    if (!sourceKey) return null;
+    return { sourceKey, updatedAt };
+  } catch {
+    return null;
+  }
+}
+
+function writeSyncServerContext(sourceKey: string): void {
+  try {
+    const dir = path.dirname(SYNC_CONTEXT_FILE);
+    if (!fs.existsSync(dir)) {
+      fs.mkdirSync(dir, { recursive: true });
+    }
+    const payload: SyncServerContext = { sourceKey, updatedAt: new Date().toISOString() };
+    fs.writeFileSync(SYNC_CONTEXT_FILE, JSON.stringify(payload, null, 2), "utf-8");
+  } catch {
+    // Best effort: se non riesce, il fallback resta la sync full manuale
+  }
+}
+
+async function resetLocalSnapshotForSourceChange(): Promise<void> {
+  const syncTime = new Date().toISOString();
+  for (const resource of SYNC_RESOURCES) {
+    await writeLocalResourceChunked(resource, [], syncTime, "truncate");
+    await writeLocalResourceChunked(resource, [], syncTime, "finalize");
+  }
+  await updateSyncMeta({
+    lastSyncAt: null,
+    lastSuccessAt: null,
+    lastJobId: null,
+    lastStatus: null,
+    message: "Cache locale resettata dopo cambio server sorgente",
+    resources: {
+      clienti: { updatedAt: null, count: 0 },
+      fornitori: { updatedAt: null, count: 0 },
+      articoli: { updatedAt: null, count: 0 },
+      ordini: { updatedAt: null, count: 0 },
+      righeOrdine: { updatedAt: null, count: 0 },
+    },
+  });
+}
+
+async function ensureSyncSourceContext(config: RuntimeGestionaleConfig): Promise<{ sourceChanged: boolean }> {
+  const currentKey = buildRuntimeSourceKey(config);
+  const previous = readSyncServerContext();
+  if (!previous) {
+    await resetLocalSnapshotForSourceChange();
+    writeSyncServerContext(currentKey);
+    return { sourceChanged: true };
+  }
+  if (previous.sourceKey === currentKey) {
+    return { sourceChanged: false };
+  }
+  await resetLocalSnapshotForSourceChange();
+  writeSyncServerContext(currentKey);
+  return { sourceChanged: true };
 }
 
 function requestCancellation(jobId: string): void {
@@ -635,13 +769,16 @@ async function runResourceScopedSyncJob(jobId: string, config: SyncJobConfig, ba
     throw new Error("Scope risorsa non valido");
   }
 
-  const authScope = process.env.GESTIONALE_AUTH_SCOPE || "1";
-  const username = process.env.GESTIONALE_USERNAME;
-  const password = process.env.GESTIONALE_PASSWORD;
+  const runtimeConfig = getRuntimeGestionaleConfig();
+  const { sourceChanged } = await ensureSyncSourceContext(runtimeConfig);
+  const authScope = runtimeConfig.authScope || "1";
+  const username = runtimeConfig.username;
+  const password = runtimeConfig.password;
   const resource = scope.resource;
   const phaseCount = 1;
   const syncMeta = await getLastSyncInfo();
-  const requestedMode: SyncMode = config.syncMode === "incremental" && isIncrementalEnabled() ? "incremental" : "full";
+  const requestedMode: SyncMode =
+    !sourceChanged && config.syncMode === "incremental" && isIncrementalEnabled() ? "incremental" : "full";
   const resourceBaselineAt = syncMeta.resources[resource]?.updatedAt ?? null;
   const preferredBaseline = resourceBaselineAt ?? syncMeta.lastSuccessAt;
   const baselineLastSuccessAt = requestedMode === "incremental" && isValidBaseline(preferredBaseline) ? preferredBaseline : null;
@@ -657,7 +794,9 @@ async function runResourceScopedSyncJob(jobId: string, config: SyncJobConfig, ba
       ? `Sincronizzazione risorsa ${getResourceLabel(resource)} avviata in modalita incrementale`
       : `Sincronizzazione risorsa ${getResourceLabel(resource)} avviata in modalita full`;
   const startNote =
-    requestedMode === "incremental" && !baselineLastSuccessAt
+    sourceChanged
+      ? " (cambio server rilevato, cache locale resettata, eseguo full)"
+      : requestedMode === "incremental" && !baselineLastSuccessAt
       ? " (baseline assente, eseguo full)"
       : requestedMode !== runMode
         ? " (rollback a full via flag)"
@@ -755,7 +894,8 @@ async function runResourceScopedSyncJob(jobId: string, config: SyncJobConfig, ba
 }
 
 export async function startScopedSyncJob(config: SyncJobConfig): Promise<SyncJob> {
-  const baseUrl = process.env.GESTIONALE_API_URL;
+  const runtimeConfig = getRuntimeGestionaleConfig();
+  const baseUrl = runtimeConfig.apiUrl;
   if (!baseUrl) {
     throw new Error("GESTIONALE_API_URL non configurato");
   }
@@ -808,12 +948,15 @@ async function runSyncJob(jobId: string, config: SyncJobConfig, baseUrl: string)
     return;
   }
 
-  const authScope = process.env.GESTIONALE_AUTH_SCOPE || "1";
-  const username = process.env.GESTIONALE_USERNAME;
-  const password = process.env.GESTIONALE_PASSWORD;
+  const runtimeConfig = getRuntimeGestionaleConfig();
+  const { sourceChanged } = await ensureSyncSourceContext(runtimeConfig);
+  const authScope = runtimeConfig.authScope || "1";
+  const username = runtimeConfig.username;
+  const password = runtimeConfig.password;
   const phaseCount = SYNC_RESOURCES.length;
   const syncMeta = await getLastSyncInfo();
-  const requestedMode: SyncMode = config.syncMode === "incremental" && isIncrementalEnabled() ? "incremental" : "full";
+  const requestedMode: SyncMode =
+    !sourceChanged && config.syncMode === "incremental" && isIncrementalEnabled() ? "incremental" : "full";
   const baselineByResource: Partial<Record<SyncResource, string | null>> = {};
   let incrementalEligibleResources = 0;
   for (const resource of SYNC_RESOURCES) {
@@ -842,7 +985,9 @@ async function runSyncJob(jobId: string, config: SyncJobConfig, baseUrl: string)
       ? `Sincronizzazione avviata in modalità incrementale`
       : "Sincronizzazione avviata in modalità full";
   const startNote =
-    requestedMode === "incremental" && incrementalEligibleResources === 0
+    sourceChanged
+      ? " (cambio server rilevato, cache locale resettata, eseguo full)"
+      : requestedMode === "incremental" && incrementalEligibleResources === 0
       ? " (baseline assente su tutte le risorse, eseguo full)"
       : requestedMode !== runMode
         ? " (rollback a full via flag)"

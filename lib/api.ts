@@ -31,45 +31,55 @@ interface DynamicConfig {
   authScope: string;
 }
 
-// Cache per la configurazione dinamica
+// Cache per la configurazione dinamica (invalida automaticamente su modifica file)
 let cachedConfig: DynamicConfig | null = null;
-let configLoadAttempted = false;
+let cachedConfigMtimeMs: number | null = null;
 
 function loadDynamicConfig(): DynamicConfig | null {
-  if (configLoadAttempted) return cachedConfig;
-  configLoadAttempted = true;
-  
   try {
-    if (fs.existsSync(CONFIG_FILE)) {
-      const content = fs.readFileSync(CONFIG_FILE, 'utf-8');
-      const parsed = JSON.parse(content);
-      
-      // Nuovo formato multi-server
-      if (parsed.servers && Array.isArray(parsed.servers)) {
-        const multiConfig = parsed as MultiServerConfig;
-        const activeServer = multiConfig.servers.find(s => s.id === multiConfig.activeServerId);
-        if (activeServer && activeServer.apiUrl && activeServer.username && activeServer.password) {
-          cachedConfig = {
-            apiUrl: activeServer.apiUrl,
-            username: activeServer.username,
-            password: activeServer.password,
-            authScope: activeServer.authScope || '1',
-          };
-          return cachedConfig;
-        }
-      }
-      
-      // Vecchio formato singolo server (fallback)
-      if (parsed.apiUrl && parsed.username && parsed.password) {
-        const config = parsed as DynamicConfig;
-        cachedConfig = config;
+    if (!fs.existsSync(CONFIG_FILE)) {
+      cachedConfig = null;
+      cachedConfigMtimeMs = null;
+      return null;
+    }
+
+    const stats = fs.statSync(CONFIG_FILE);
+    if (cachedConfigMtimeMs !== null && cachedConfigMtimeMs === stats.mtimeMs) {
+      return cachedConfig;
+    }
+
+    const content = fs.readFileSync(CONFIG_FILE, 'utf-8');
+    const parsed = JSON.parse(content);
+
+    // Nuovo formato multi-server
+    if (parsed.servers && Array.isArray(parsed.servers)) {
+      const multiConfig = parsed as MultiServerConfig;
+      const activeServer = multiConfig.servers.find(s => s.id === multiConfig.activeServerId);
+      if (activeServer && activeServer.apiUrl && activeServer.username && activeServer.password) {
+        cachedConfig = {
+          apiUrl: activeServer.apiUrl,
+          username: activeServer.username,
+          password: activeServer.password,
+          authScope: activeServer.authScope || '1',
+        };
+        cachedConfigMtimeMs = stats.mtimeMs;
         return cachedConfig;
       }
+    }
+
+    // Vecchio formato singolo server (fallback)
+    if (parsed.apiUrl && parsed.username && parsed.password) {
+      const config = parsed as DynamicConfig;
+      cachedConfig = config;
+      cachedConfigMtimeMs = stats.mtimeMs;
+      return cachedConfig;
     }
   } catch (error) {
     console.error('Errore caricamento config dinamico:', error);
   }
-  
+
+  cachedConfig = null;
+  cachedConfigMtimeMs = null;
   return null;
 }
 
@@ -93,7 +103,7 @@ function getConfigValue(key: keyof DynamicConfig): string | undefined {
 // Funzione per invalidare la cache (utile dopo salvataggio config)
 export function invalidateConfigCache() {
   cachedConfig = null;
-  configLoadAttempted = false;
+  cachedConfigMtimeMs = null;
 }
 
 // Funzione per ottenere il nome del server attivo (per display)
@@ -115,10 +125,15 @@ export function getActiveServerName(): string | null {
   return null;
 }
 
-const GESTIONALE_API_URL = getConfigValue('apiUrl') || process.env.GESTIONALE_API_URL;
-const GESTIONALE_USERNAME = getConfigValue('username') || process.env.GESTIONALE_USERNAME;
-const GESTIONALE_PASSWORD = getConfigValue('password') || process.env.GESTIONALE_PASSWORD;
-const GESTIONALE_AUTH_SCOPE = getConfigValue('authScope') || process.env.GESTIONALE_AUTH_SCOPE || "1";
+function getRuntimeConfig(): DynamicConfig {
+  return {
+    apiUrl: getConfigValue('apiUrl') || process.env.GESTIONALE_API_URL || '',
+    username: getConfigValue('username') || process.env.GESTIONALE_USERNAME || '',
+    password: getConfigValue('password') || process.env.GESTIONALE_PASSWORD || '',
+    authScope: getConfigValue('authScope') || process.env.GESTIONALE_AUTH_SCOPE || '1',
+  };
+}
+
 const MIN_PAGE_SIZE = 100;
 const REMOTE_SAFE_PAGE_SIZE = 50;
 
@@ -373,15 +388,16 @@ function normalizeBaseUrl(rawUrl: string): string {
   return trimmed.endsWith("/v1") ? trimmed.slice(0, -3) : trimmed;
 }
 
-function getHeaders(): HeadersInit {
+function getHeaders(runtimeConfig?: DynamicConfig): HeadersInit {
+  const cfg = runtimeConfig ?? getRuntimeConfig();
   const headers: HeadersInit = {
     Accept: "application/json",
     "Content-Type": "application/json",
-    "Authorization-Scope": GESTIONALE_AUTH_SCOPE,
+    "Authorization-Scope": cfg.authScope,
   };
 
-  if (GESTIONALE_USERNAME && GESTIONALE_PASSWORD) {
-    const credentials = Buffer.from(`${GESTIONALE_USERNAME}:${GESTIONALE_PASSWORD}`).toString("base64");
+  if (cfg.username && cfg.password) {
+    const credentials = Buffer.from(`${cfg.username}:${cfg.password}`).toString("base64");
     headers.Authorization = `Basic ${credentials}`;
   }
 
@@ -564,9 +580,10 @@ async function enrichRows(
   utente: string,
   azienda: string
 ): Promise<Record<string, unknown>[]> {
-  if (!GESTIONALE_API_URL || rows.length === 0) return rows;
+  const runtimeConfig = getRuntimeConfig();
+  if (!runtimeConfig.apiUrl || rows.length === 0) return rows;
 
-  const baseUrl = normalizeBaseUrl(GESTIONALE_API_URL);
+  const baseUrl = normalizeBaseUrl(runtimeConfig.apiUrl);
 
   if (resourceType === "clienti" || resourceType === "fornitori") {
     const detailEntity = resourceType === "clienti" ? "cliente" : "fornitore";
@@ -767,7 +784,8 @@ async function fetchEntityById(
 }
 
 export async function fetchGestionaleData(params: SearchParams): Promise<ApiResponse> {
-  if (!GESTIONALE_API_URL) {
+  const runtimeConfig = getRuntimeConfig();
+  if (!runtimeConfig.apiUrl) {
     throw new Error("GESTIONALE_API_URL non configurato");
   }
 
@@ -790,7 +808,7 @@ export async function fetchGestionaleData(params: SearchParams): Promise<ApiResp
   });
   const effectiveExtendedMode = extendedMode || hasUnsafeFilterValues;
 
-  const baseUrl = normalizeBaseUrl(GESTIONALE_API_URL);
+  const baseUrl = normalizeBaseUrl(runtimeConfig.apiUrl);
   const entityName = RESOURCE_ENTITY_MAP[resourceType];
 
   // Fast path affidabili su endpoint id (i relativi campi non funzionano bene con _op=search)
@@ -916,13 +934,14 @@ export async function fetchGestionaleData(params: SearchParams): Promise<ApiResp
 }
 
 export async function fetchDirectClient(params: DirectClientParams): Promise<ApiResponse> {
-  if (!GESTIONALE_API_URL) {
+  const runtimeConfig = getRuntimeConfig();
+  if (!runtimeConfig.apiUrl) {
     throw new Error("GESTIONALE_API_URL non configurato");
   }
 
   const { ambiente, clienteId, utente, azienda } = params;
 
-  const baseUrl = normalizeBaseUrl(GESTIONALE_API_URL);
+  const baseUrl = normalizeBaseUrl(runtimeConfig.apiUrl);
   const url = new URL(
     `${baseUrl}/v1/${encodeURIComponent(ambiente)}/cliente/${encodeURIComponent(clienteId)}`
   );
@@ -931,7 +950,7 @@ export async function fetchDirectClient(params: DirectClientParams): Promise<Api
 
   const response = await fetch(url.toString(), {
     method: "GET",
-    headers: getHeaders(),
+    headers: getHeaders(runtimeConfig),
   });
 
   if (!response.ok) {
