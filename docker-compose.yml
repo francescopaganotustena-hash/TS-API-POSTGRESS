@@ -3,16 +3,16 @@ services:
     image: postgres:16-alpine
     restart: unless-stopped
     environment:
-      POSTGRES_DB: tsapi_localcache
-      POSTGRES_USER: tsapi_app
-      POSTGRES_PASSWORD: TsApiLocal2026!
+      POSTGRES_DB: ${POSTGRES_DB:-tsapi_localcache}
+      POSTGRES_USER: ${POSTGRES_USER:-tsapi_app}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-TsApiLocal2026!}
     volumes:
       - pgdata:/var/lib/postgresql/data
       - ./sql/postgres/001_init.sql:/docker-entrypoint-initdb.d/001_init.sql:ro
     ports:
-      - "5432:5432"
+      - "${POSTGRES_HOST_PORT:-5433}:5432"
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U tsapi_app -d tsapi_localcache"]
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-tsapi_app} -d ${POSTGRES_DB:-tsapi_localcache}"]
       interval: 10s
       timeout: 5s
       retries: 5
@@ -27,22 +27,45 @@ services:
         condition: service_healthy
     environment:
       PG_HOST: postgres
-      PG_PORT: 5432
-      PG_DATABASE: tsapi_localcache
-      PG_USER: tsapi_app
-      PG_PASSWORD: TsApiLocal2026!
-      PG_SCHEMA: app_cache
-      PG_POOL_MAX: "10"
-      PG_POOL_IDLE_TIMEOUT_MS: "30000"
-      PG_STATEMENT_TIMEOUT_MS: "300000"
-      GESTIONALE_API_URL: http://miorouter.homeip.net:9080/api/v1
-      GESTIONALE_USERNAME: webapiadmin
-      GESTIONALE_PASSWORD: default
-      GESTIONALE_AUTH_SCOPE: "1"
-      SYNC_INCREMENTAL_ENABLED: "false"
-      SYNC_ON_DEMAND_ENABLED: "false"
+      PG_PORT: ${PG_PORT:-5432}
+      PG_DATABASE: ${POSTGRES_DB:-tsapi_localcache}
+      PG_USER: ${POSTGRES_USER:-tsapi_app}
+      PG_PASSWORD: ${POSTGRES_PASSWORD:-TsApiLocal2026!}
+      PG_SCHEMA: ${PG_SCHEMA:-app_cache}
+      PG_POOL_MAX: ${PG_POOL_MAX:-10}
+      PG_POOL_IDLE_TIMEOUT_MS: ${PG_POOL_IDLE_TIMEOUT_MS:-30000}
+      PG_STATEMENT_TIMEOUT_MS: ${PG_STATEMENT_TIMEOUT_MS:-300000}
+      GESTIONALE_API_URL: ${GESTIONALE_API_URL:-http://miorouter.homeip.net:9080/api/v1}
+      GESTIONALE_USERNAME: ${GESTIONALE_USERNAME:-webapiadmin}
+      GESTIONALE_PASSWORD: ${GESTIONALE_PASSWORD:-default}
+      GESTIONALE_AUTH_SCOPE: ${GESTIONALE_AUTH_SCOPE:-1}
+      SYNC_INCREMENTAL_ENABLED: ${SYNC_INCREMENTAL_ENABLED:-false}
+      SYNC_ON_DEMAND_ENABLED: ${SYNC_ON_DEMAND_ENABLED:-false}
+    expose:
+      - "3000"
+
+  nginx:
+    image: nginx:1.27-alpine
+    restart: unless-stopped
+    depends_on:
+      app:
+        condition: service_healthy
     ports:
-      - "3000:3000"
+      - "${NGINX_HOST_PORT:-8080}:80"
+    volumes:
+      - ./infra/nginx/default.conf:/etc/nginx/conf.d/default.conf:ro
+
+  portainer:
+    image: portainer/portainer-ce:2.21.5
+    restart: unless-stopped
+    command: -H unix:///var/run/docker.sock
+    ports:
+      - "${PORTAINER_HTTP_PORT:-9000}:9000"
+      - "${PORTAINER_HTTPS_PORT:-9443}:9443"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - portainer_data:/data
 
 volumes:
   pgdata:
+  portainer_data:

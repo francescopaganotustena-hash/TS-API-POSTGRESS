@@ -63,6 +63,18 @@ npm run start
 
 ## Docker
 
+Setup deployabile Linux:
+
+```bash
+cp .env.docker.example .env
+```
+
+Comando unico deploy su nuovo Linux:
+
+```bash
+cp .env.docker.example .env && docker compose up -d --build
+```
+
 ```bash
 npm run docker:build
 npm run docker:up
@@ -71,8 +83,25 @@ npm run docker:down
 ```
 
 Servizi:
-- `app`: `http://localhost:3000`
-- `postgres`: `localhost:5432`
+- `nginx` (reverse proxy): `http://localhost:8080`
+- `app` (interno compose): `http://app:3000`
+- `postgres`: `localhost:5433` (container `5432`)
+- `portainer`: `https://localhost:9443` (oppure `http://localhost:9000`)
+
+Bootstrap rapido:
+
+```bash
+docker compose up -d
+```
+
+Pulizia tracce altri progetti Docker:
+
+```bash
+docker ps -a
+docker rm -f <container-non-correlati>
+docker image prune -f
+docker volume prune -f
+```
 
 ## Script utili
 
