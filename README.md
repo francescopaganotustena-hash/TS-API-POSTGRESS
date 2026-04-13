@@ -63,6 +63,61 @@ npm run start
 
 ## Docker
 
+### Installazione Linux via SSH (Debian/Ubuntu)
+
+Prerequisito: utente con accesso SSH al server Linux e chiave SSH configurata su GitHub.
+
+1. Installa dipendenze di sistema + Docker Engine + Compose plugin:
+
+```bash
+ssh <utente>@<host> '
+set -e
+sudo apt update
+sudo apt install -y ca-certificates curl gnupg git
+sudo install -m 0755 -d /etc/apt/keyrings
+curl -fsSL https://download.docker.com/linux/debian/gpg | sudo gpg --dearmor -o /etc/apt/keyrings/docker.gpg
+sudo chmod a+r /etc/apt/keyrings/docker.gpg
+echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.gpg] https://download.docker.com/linux/debian $(. /etc/os-release && echo $VERSION_CODENAME) stable" | sudo tee /etc/apt/sources.list.d/docker.list > /dev/null
+sudo apt update
+sudo apt install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
+sudo usermod -aG docker $USER
+'
+```
+
+2. Apri una nuova sessione SSH (serve per gruppo `docker`) e deploya progetto:
+
+```bash
+ssh <utente>@<host> '
+set -e
+cd ~
+if [ ! -d TS-API-POSTGRESS ]; then
+  git clone git@github.com:francescopaganotustena-hash/TS-API-POSTGRESS.git
+fi
+cd TS-API-POSTGRESS
+cp -n .env.docker.example .env
+# modifica .env se necessario (GESTIONALE_API_URL, username, password, porte)
+# nano .env
+docker compose up -d --build
+docker compose ps
+'
+```
+
+3. (Opzionale) aggiorna progetto su server e riallinea stack:
+
+```bash
+ssh <utente>@<host> '
+set -e
+cd ~/TS-API-POSTGRESS
+git pull --ff-only
+docker compose up -d --build
+'
+```
+
+Endpoint default su server:
+- App (via Nginx Proxy Manager): `http://<host>:8080`
+- Nginx Proxy Manager Admin: `http://<host>:8181`
+- Portainer: `https://<host>:9443`
+
 Setup deployabile Linux:
 
 ```bash
@@ -83,10 +138,23 @@ npm run docker:down
 ```
 
 Servizi:
-- `nginx` (reverse proxy): `http://localhost:8080`
+- `nginx proxy manager`:
+  - proxy HTTP: `http://localhost:8080`
+  - proxy HTTPS: `https://localhost:8443`
+  - pannello admin: `http://localhost:8181`
 - `app` (interno compose): `http://app:3000`
 - `postgres`: `localhost:5433` (container `5432`)
 - `portainer`: `https://localhost:9443` (oppure `http://localhost:9000`)
+
+Credenziali iniziali Nginx Proxy Manager:
+- email: `admin@example.com`
+- password: `changeme`
+
+Primo accesso NPM:
+1. apri `http://localhost:8181`
+2. login con credenziali iniziali
+3. cambia password obbligatoria
+4. crea `Proxy Hosts` -> target `app` porta `3000`
 
 Bootstrap rapido:
 
@@ -119,8 +187,7 @@ docker volume prune -f
 - `GET /api/local/clienti|fornitori|articoli|ordini|righeOrdine`
 - `GET /api/local/meta`
 
-## Note migrazione
+## Note
 
-- Storage provider SQL Server rimosso dal path operativo.
-- Cache esistente va rigenerata con sync completa nel nuovo ambiente.
-- Piano migrazione dettagliato: `docs/migration-plan-sqlserver-to-postgres.md`.
+- Cache locale basata su PostgreSQL.
+- In nuovo ambiente conviene eseguire una sincronizzazione completa iniziale.

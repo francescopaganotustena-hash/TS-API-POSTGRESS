@@ -43,17 +43,22 @@ services:
       SYNC_ON_DEMAND_ENABLED: ${SYNC_ON_DEMAND_ENABLED:-false}
     expose:
       - "3000"
+    volumes:
+      - app_data:/app/data
 
-  nginx:
-    image: nginx:1.27-alpine
+  nginx-proxy-manager:
+    image: jc21/nginx-proxy-manager:latest
     restart: unless-stopped
     depends_on:
       app:
         condition: service_healthy
     ports:
-      - "${NGINX_HOST_PORT:-8080}:80"
+      - "${NPM_HTTP_PORT:-8080}:80"
+      - "${NPM_HTTPS_PORT:-8443}:443"
+      - "${NPM_ADMIN_PORT:-8181}:81"
     volumes:
-      - ./infra/nginx/default.conf:/etc/nginx/conf.d/default.conf:ro
+      - npm_data:/data
+      - npm_letsencrypt:/etc/letsencrypt
 
   portainer:
     image: portainer/portainer-ce:2.21.5
@@ -69,3 +74,6 @@ services:
 volumes:
   pgdata:
   portainer_data:
+  npm_data:
+  npm_letsencrypt:
+  app_data:

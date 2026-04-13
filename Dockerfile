@@ -17,7 +17,9 @@ COPY --from=builder /app/.next/standalone ./
 COPY --from=builder /app/.next/static ./.next/static
 COPY --from=builder /app/tools/docker/healthcheck.sh ./tools/docker/healthcheck.sh
 
-RUN chmod +x ./tools/docker/healthcheck.sh
+RUN mkdir -p /app/data \
+    && chown -R nextjs:nodejs /app/data \
+    && chmod +x ./tools/docker/healthcheck.sh
 
 USER nextjs
 EXPOSE 3000

@@ -754,7 +754,7 @@ export default function ConfigPage() {
                   )}
                 </div>
                 <p className="mt-4 text-xs leading-5 text-slate-500">
-                  Cancella tutti i log delle sincronizzazioni precedenti e resetta il database SQL Server.
+                  Cancella tutti i log delle sincronizzazioni precedenti e resetta il database PostgreSQL.
                   <strong className="text-rose-700"> Questa operazione e irreversibile.</strong>
                 </p>
               </section>
@@ -960,7 +960,7 @@ export default function ConfigPage() {
                   </li>
                   <li className="flex gap-2">
                     <span className="mt-1 h-1.5 w-1.5 rounded-full bg-slate-400" />
-                    <span>Tutti i dati cache nel database SQL Server</span>
+                    <span>Tutti i dati cache nel database PostgreSQL</span>
                   </li>
                   <li className="flex gap-2">
                     <span className="mt-1 h-1.5 w-1.5 rounded-full bg-slate-400" />
@@ -1007,7 +1007,7 @@ export default function ConfigPage() {
               </div>
               <div className="px-5 py-5 sm:px-6">
                 <p className="text-sm leading-6 text-slate-700">
-                  Stai per cancellare <strong>tutti i log delle sincronizzazioni</strong> e resettare completamente il database SQL Server.
+                  Stai per cancellare <strong>tutti i log delle sincronizzazioni</strong> e resettare completamente il database PostgreSQL.
                 </p>
                 <p className="mt-4 text-sm leading-6 text-slate-600">Questa operazione elimina:</p>
                 <ul className="mt-3 space-y-2 text-sm text-slate-600">
