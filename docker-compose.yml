@@ -1,0 +1,48 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: tsapi_localcache
+      POSTGRES_USER: tsapi_app
+      POSTGRES_PASSWORD: TsApiLocal2026!
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./sql/postgres/001_init.sql:/docker-entrypoint-initdb.d/001_init.sql:ro
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U tsapi_app -d tsapi_localcache"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      PG_HOST: postgres
+      PG_PORT: 5432
+      PG_DATABASE: tsapi_localcache
+      PG_USER: tsapi_app
+      PG_PASSWORD: TsApiLocal2026!
+      PG_SCHEMA: app_cache
+      PG_POOL_MAX: "10"
+      PG_POOL_IDLE_TIMEOUT_MS: "30000"
+      PG_STATEMENT_TIMEOUT_MS: "300000"
+      GESTIONALE_API_URL: http://miorouter.homeip.net:9080/api/v1
+      GESTIONALE_USERNAME: webapiadmin
+      GESTIONALE_PASSWORD: default
+      GESTIONALE_AUTH_SCOPE: "1"
+      SYNC_INCREMENTAL_ENABLED: "false"
+      SYNC_ON_DEMAND_ENABLED: "false"
+    ports:
+      - "3000:3000"
+
+volumes:
+  pgdata:
