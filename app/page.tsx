@@ -872,39 +872,43 @@ export default function Home() {
           pageSize: searchContext.pageSize,
         };
         const docsPageSize = 500;
-        const targetedFilters: Record<string, string> =
-          activeResource === "fornitori"
-            ? { cliforfatt: ownerCode }
-            : { clifordest: ownerCode };
+        const primaryFilters: Record<string, string> =
+          activeResource === "fornitori" ? { cliforfatt: ownerCode } : { clifordest: ownerCode };
+        const fallbackFilters: Record<string, string> =
+          activeResource === "fornitori" ? { clifordest: ownerCode } : { cliforfatt: ownerCode };
 
-
-        const getTargetedOrders = async (): Promise<Row[]> =>
+        const getTargetedOrders = async (filters: Record<string, string>): Promise<Row[]> =>
           fetchAllPages(
             {
               ...baseOrderRequest,
-              filters: { ...targetedFilters },
+              filters: { ...filters },
               extendedMode: false,
               pageSize: docsPageSize,
             },
             searchContext.maxPages
           );
 
-        const getTargetedOrdersFirstPage = async (): Promise<Row[]> =>
+        const getTargetedOrdersFirstPage = async (filters: Record<string, string>): Promise<Row[]> =>
           fetchLocalRows({
             ...baseOrderRequest,
-            filters: { ...targetedFilters },
+            filters: { ...filters },
             extendedMode: false,
             pageNumber: 0,
             pageSize: docsPageSize,
           });
 
-
         let docs: Row[] = [];
         try {
-          docs = await getTargetedOrders();
+          docs = await getTargetedOrders(primaryFilters);
+          if (docs.length === 0) {
+            docs = await getTargetedOrders(fallbackFilters);
+          }
         } catch {
           try {
-            docs = await getTargetedOrdersFirstPage();
+            docs = await getTargetedOrdersFirstPage(primaryFilters);
+            if (docs.length === 0) {
+              docs = await getTargetedOrdersFirstPage(fallbackFilters);
+            }
           } catch {
             docs = [];
           }

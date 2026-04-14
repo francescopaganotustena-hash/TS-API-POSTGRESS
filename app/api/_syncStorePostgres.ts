@@ -200,13 +200,13 @@ const RESOURCE_CONFIGS: Record<SyncResource, ResourceConfig> = {
       cli_for_fatt: toNullableInt(
         getFirstPathValue(
           row,
+          "cliforfatt",
+          "cliForFatt",
+          "cli_for_fatt",
           "clienteFornitoreMG.cliFor",
           "clienteFornitoreMG.cli_for",
           "clienteFornitoreMG.idCliFor",
           "clienteFornitoreMG.id",
-          "cliforfatt",
-          "cliForFatt",
-          "cli_for_fatt",
           "clienteFornitore.cliFor",
           "clienteFornitore.cli_for",
           "clienteFornitore.id",
@@ -217,18 +217,18 @@ const RESOURCE_CONFIGS: Record<SyncResource, ResourceConfig> = {
       cli_for_dest: toNullableInt(
         getFirstPathValue(
           row,
-          "clienteFornitoreMG.cliFor",
-          "clienteFornitoreMG.cli_for",
-          "clienteFornitoreMG.idCliFor",
-          "clienteFornitoreMG.id",
+          "cliForDest",
+          "cli_for_dest",
+          "clifordest",
           "destinatari.cliFor",
           "destinatari.codice",
           "destinatari.cli_for",
           "destinatario.cliFor",
           "destinatario.codice",
-          "cliForDest",
-          "cli_for_dest",
-          "clifordest"
+          "clienteFornitoreMG.cliFor",
+          "clienteFornitoreMG.cli_for",
+          "clienteFornitoreMG.idCliFor",
+          "clienteFornitoreMG.id"
         )
       ),
       data_doc: toSqlDate(getFirstPathValue(row, "datadoc", "dataDoc", "data_doc") ?? syncTime),
@@ -506,7 +506,7 @@ function buildResourceFilterDescriptors(resource: SyncResource, filters: Record<
   const addLike = (column: string, rawValue: string) => {
     const param = descriptors.length + 1;
     descriptors.push({
-      clause: `${column} LIKE $${param} ESCAPE '\\\\'`,
+      clause: `${column} ILIKE $${param} ESCAPE '\\'`,
       value: toSqlLikeValue(rawValue),
     });
   };
@@ -578,7 +578,24 @@ function buildResourceFilterDescriptors(resource: SyncResource, filters: Record<
         if (Number.isFinite(parsed)) {
           const param = descriptors.length + 1;
           descriptors.push({
-            clause: `(cli_for_fatt = $${param} OR (cli_for_fatt IS NULL AND NULLIF(raw_json::jsonb->>'cliforfatt', '')::bigint = $${param}))`,
+            clause: `(cli_for_fatt = $${param} OR (
+              cli_for_fatt IS NULL AND
+              CASE
+                WHEN NULLIF(TRIM(COALESCE(
+                  raw_json::jsonb->>'cliforfatt',
+                  raw_json::jsonb->>'cliForFatt',
+                  raw_json::jsonb->>'cli_for_fatt',
+                  raw_json::jsonb#>>'{clienteFornitoreMG,cliFor}'
+                )), '') ~ '^[0-9]+$'
+                THEN NULLIF(TRIM(COALESCE(
+                  raw_json::jsonb->>'cliforfatt',
+                  raw_json::jsonb->>'cliForFatt',
+                  raw_json::jsonb->>'cli_for_fatt',
+                  raw_json::jsonb#>>'{clienteFornitoreMG,cliFor}'
+                )), '')::bigint
+                ELSE NULL
+              END = $${param}
+            ))`,
             value: Math.trunc(parsed),
           });
         }
@@ -589,7 +606,24 @@ function buildResourceFilterDescriptors(resource: SyncResource, filters: Record<
         if (Number.isFinite(parsed)) {
           const param = descriptors.length + 1;
           descriptors.push({
-            clause: `(cli_for_dest = $${param} OR (cli_for_dest IS NULL AND NULLIF(raw_json::jsonb#>>'{clienteFornitoreMG,cliFor}', '')::bigint = $${param}))`,
+            clause: `(cli_for_dest = $${param} OR (
+              cli_for_dest IS NULL AND
+              CASE
+                WHEN NULLIF(TRIM(COALESCE(
+                  raw_json::jsonb->>'cliForDest',
+                  raw_json::jsonb->>'clifordest',
+                  raw_json::jsonb->>'cli_for_dest',
+                  raw_json::jsonb#>>'{clienteFornitoreMG,cliFor}'
+                )), '') ~ '^[0-9]+$'
+                THEN NULLIF(TRIM(COALESCE(
+                  raw_json::jsonb->>'cliForDest',
+                  raw_json::jsonb->>'clifordest',
+                  raw_json::jsonb->>'cli_for_dest',
+                  raw_json::jsonb#>>'{clienteFornitoreMG,cliFor}'
+                )), '')::bigint
+                ELSE NULL
+              END = $${param}
+            ))`,
             value: Math.trunc(parsed),
           });
         }
@@ -599,10 +633,10 @@ function buildResourceFilterDescriptors(resource: SyncResource, filters: Record<
         const param = descriptors.length + 1;
         descriptors.push({
           clause: `(
-            raw_json::jsonb#>>'{clienteFornitoreMG,anagrafica,ragioneSociale}' LIKE $${param} ESCAPE '\\\\' OR
-            raw_json::jsonb#>>'{clienteFornitoreMG,ragioneSociale}' LIKE $${param} ESCAPE '\\\\' OR
-            raw_json::jsonb#>>'{anagrafica,ragioneSociale}' LIKE $${param} ESCAPE '\\\\' OR
-            raw_json::jsonb->>'ragioneSociale' LIKE $${param} ESCAPE '\\\\'
+            raw_json::jsonb#>>'{clienteFornitoreMG,anagrafica,ragioneSociale}' ILIKE $${param} ESCAPE '\\' OR
+            raw_json::jsonb#>>'{clienteFornitoreMG,ragioneSociale}' ILIKE $${param} ESCAPE '\\' OR
+            raw_json::jsonb#>>'{anagrafica,ragioneSociale}' ILIKE $${param} ESCAPE '\\' OR
+            raw_json::jsonb->>'ragioneSociale' ILIKE $${param} ESCAPE '\\'
           )`,
           value: toSqlLikeValue(value),
         });

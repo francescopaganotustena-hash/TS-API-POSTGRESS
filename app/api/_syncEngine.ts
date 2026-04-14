@@ -325,8 +325,9 @@ async function fetchGestionalePage(params: {
       pageNumber: params.pageNumber,
       pageSize: params.pageSize,
       extendedMode: true,
-      // In sync ordini evitiamo le chiamate dettaglio per-record: riduce drasticamente il tempo totale.
-      enrichRemoteDetails: mappedResource !== "ordini",
+      // Per ordini abilitiamo l'arricchimento dettagli per ottenere riferimenti affidabili
+      // al cliente/fornitore (es. cliforfatt/cliForDest) usati nell'esploratore documenti.
+      enrichRemoteDetails: true,
     });
     return response.data;
   }
