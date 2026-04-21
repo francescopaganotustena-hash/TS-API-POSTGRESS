@@ -114,6 +114,7 @@ docker compose up -d --build
 ```
 
 Endpoint default su server:
+- App diretta (docker-only): `http://<host>:3002`
 - App (via Nginx Proxy Manager): `http://<host>:8080`
 - Nginx Proxy Manager Admin: `http://<host>:8181`
 - Portainer: `https://<host>:9443`
@@ -138,6 +139,7 @@ npm run docker:down
 ```
 
 Servizi:
+- `app` (host docker-only): `http://localhost:3002`
 - `nginx proxy manager`:
   - proxy HTTP: `http://localhost:8080`
   - proxy HTTPS: `https://localhost:8443`

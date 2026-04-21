@@ -41,8 +41,8 @@ services:
       GESTIONALE_AUTH_SCOPE: ${GESTIONALE_AUTH_SCOPE:-1}
       SYNC_INCREMENTAL_ENABLED: ${SYNC_INCREMENTAL_ENABLED:-false}
       SYNC_ON_DEMAND_ENABLED: ${SYNC_ON_DEMAND_ENABLED:-false}
-    expose:
-      - "3000"
+    ports:
+      - "${APP_HOST_PORT:-3002}:3000"
     volumes:
       - app_data:/app/data
 
