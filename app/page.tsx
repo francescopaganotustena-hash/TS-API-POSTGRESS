@@ -209,10 +209,15 @@ function mapLibNodes(nodes: ExplorerTreeNode[]): TreeNode[] {
   return nodes.map(mapLibNode);
 }
 
-function normalizePartyCode(value?: string): string {
+function normalizePartyCodeStrict(value?: string): string {
   if (!value) return "";
-  const stripped = value.trim().toUpperCase().replace(/[^A-Z0-9]/g, "");
-  return stripped.replace(/^0+/, "") || stripped;
+  return value.trim().toUpperCase().replace(/^(CLI|FOR)-/, "");
+}
+
+function normalizePartyCodeNumeric(value?: string): string {
+  if (!value) return "";
+  const digits = value.trim().toUpperCase().replace(/[^0-9]/g, "");
+  return digits.replace(/^0+/, "") || digits;
 }
 
 function getInitialDocumentClassFolders(parentId: string): TreeNode[] {
@@ -257,27 +262,38 @@ function getInitialDocumentClassFolders(parentId: string): TreeNode[] {
   ];
 }
 
-function filterDocsByOwnerCode(rows: Row[], ownerCode: string | null | undefined): Row[] {
-  const wanted = normalizePartyCode(ownerCode ?? undefined);
-  if (!wanted) return [];
+function filterDocsByOwnerCode(
+  rows: Row[],
+  ownerCode: string | null | undefined,
+  ownerLabel?: string,
+  partyNameIndex?: PartyNameIndex,
+  context?: MainResource
+): Row[] {
+  const wantedStrict = normalizePartyCodeStrict(ownerCode ?? undefined);
+  const wantedNumeric = normalizePartyCodeNumeric(ownerCode ?? undefined);
+  if (!wantedStrict && !wantedNumeric) return [];
 
-  // NOTE: Prioritize _cliForDest/_cliForFatt (injected INT columns from SQL) over
-  // raw_json variants to avoid mismatches from leading-zero stripping differences.
   return rows.filter((row) => {
-    const codeCandidates = [
-      // Injected INT columns (reliable, no leading-zero issues)
-      row._cliForDest != null ? String(row._cliForDest) : null,
-      row._cliForFatt != null ? String(row._cliForFatt) : null,
-      // Raw JSON variants - various possible field names
-      asText(getByPath(row, "cliForDest")),
-      asText(getByPath(row, "clifordest")),
-      asText(getByPath(row, "cliForFatt")),
-      asText(getByPath(row, "cliforfatt")),
+    // 0) tipoCf check: if the document explicitly declares the party type
+    // (0 = customer, 1 = supplier) through clienteFornitoreMG.tipoCf,
+    // exclude documents whose party type conflicts with the current context.
+    const tipoCfRaw = getByPath(row, "clienteFornitoreMG.tipoCf");
+    if (tipoCfRaw !== undefined && tipoCfRaw !== null) {
+      const tipoCfNum = Number(tipoCfRaw);
+      if (Number.isFinite(tipoCfNum)) {
+        if (context === "clienti" && tipoCfNum !== 0) return false;
+        if (context === "fornitori" && tipoCfNum !== 1) return false;
+      }
+    }
+
+    // Strict candidates: fields likely to preserve the original string code
+    // (including leading zeros). JSON number fields are intentionally excluded
+    // from strict matching because they lose zero-padding (003 → 3).
+    const strictCandidates = [
       asText(getByPath(row, "clienteFornitoreMG.cliFor")),
       asText(getByPath(row, "idCliFor")),
       asText(getByPath(row, "cliFor")),
       asText(getByPath(row, "clifor")),
-      // Also check nested paths that might contain the code
       asText(getByPath(row, "anagrafica.cliFor")),
       asText(getByPath(row, "anagrafica.codice")),
       asText(getByPath(row, "clienteFornitoreMG.id")),
@@ -285,7 +301,87 @@ function filterDocsByOwnerCode(rows: Row[], ownerCode: string | null | undefined
       asText(getByPath(row, "destinatari.cliFor")),
       asText(getByPath(row, "destinatari.codice")),
     ];
-    return codeCandidates.some((code) => normalizePartyCode(code ?? undefined) === wanted);
+
+    // Numeric candidates: DB-injected or JSON number fields that may have
+    // lost leading zeros. These require a name check when ambiguous.
+    const numericCandidates = [
+      row._cliForDest != null ? String(row._cliForDest) : null,
+      row._cliForFatt != null ? String(row._cliForFatt) : null,
+      asText(getByPath(row, "cliForDest")),
+      asText(getByPath(row, "cliForFatt")),
+      asText(getByPath(row, "cliforfatt")),
+      asText(getByPath(row, "clifordest")),
+    ];
+
+    // 1) Strict match on string fields → include immediately
+    const strictMatch = strictCandidates.some(
+      (code) => normalizePartyCodeStrict(code ?? undefined) === wantedStrict
+    );
+    if (strictMatch) return true;
+
+    // 2) Numeric fallback
+    const numericMatch = numericCandidates.some(
+      (code) => normalizePartyCodeNumeric(code ?? undefined) === wantedNumeric
+    );
+    if (!numericMatch) return false;
+
+    // 3) Name disambiguation: when numeric codes are ambiguous (e.g. 003 vs 3)
+    // we verify the party name to exclude documents from other owners.
+    if (!ownerLabel) return true;
+
+    const normalizedOwnerLabel = ownerLabel.trim().toUpperCase();
+
+    // 3a) Name from document JSON (remote enriched docs carry this)
+    const nameCandidates = [
+      asText(getByPath(row, "clienteFornitoreMG.anagrafica.ragioneSociale")),
+      asText(getByPath(row, "clienteFornitoreMG.ragioneSociale")),
+      asText(getByPath(row, "anagrafica.ragioneSociale")),
+      asText(getByPath(row, "ragioneSociale")),
+      asText(getByPath(row, "ownerLabel")),
+    ];
+
+    const hasNameInDoc = nameCandidates.some((name) => (name ?? "").trim() !== "");
+    if (hasNameInDoc) {
+      return nameCandidates.some((name) => {
+        const n = (name ?? "").trim().toUpperCase();
+        return n === normalizedOwnerLabel || n.includes(normalizedOwnerLabel) || normalizedOwnerLabel.includes(n);
+      });
+    }
+
+    // 3b) Name from party index (fallback for local DB rows without enriched names)
+    if (partyNameIndex) {
+      const docCodes = [
+        asText(getByPath(row, "clienteFornitoreMG.cliFor")),
+        asText(getByPath(row, "cliFor")),
+        asText(getByPath(row, "cliForFatt")),
+        asText(getByPath(row, "cliforfatt")),
+        asText(getByPath(row, "cliForDest")),
+        asText(getByPath(row, "clifordest")),
+      ];
+      for (const code of docCodes) {
+        if (!code) continue;
+        const strictCode = normalizePartyCodeStrict(code);
+        const numericCode = normalizePartyCodeNumeric(code);
+        const names = [
+          context === "clienti" || !context
+            ? partyNameIndex.clienti.get(strictCode) ?? partyNameIndex.clienti.get(numericCode)
+            : undefined,
+          context === "fornitori" || !context
+            ? partyNameIndex.fornitori.get(strictCode) ?? partyNameIndex.fornitori.get(numericCode)
+            : undefined,
+        ];
+        for (const name of names) {
+          if (!name) continue;
+          const n = name.trim().toUpperCase();
+          if (n === normalizedOwnerLabel || n.includes(normalizedOwnerLabel) || normalizedOwnerLabel.includes(n)) {
+            return true;
+          }
+        }
+      }
+    }
+
+    // No name found anywhere → keep to avoid false negatives
+    return true;
   });
 }
 
@@ -443,10 +539,13 @@ function buildPartyNameIndex(dataByResource: DataByResource): PartyNameIndex {
         asText(getByPath(row, "clienteFornitoreMG.cliFor")),
       ];
       for (const candidate of codeCandidates) {
-        const key = normalizePartyCode(candidate);
-        if (!key) continue;
-        if (!target.has(key)) {
-          target.set(key, name);
+        const strictKey = normalizePartyCodeStrict(candidate ?? undefined);
+        if (strictKey && !target.has(strictKey)) {
+          target.set(strictKey, name);
+        }
+        const numericKey = normalizePartyCodeNumeric(candidate ?? undefined);
+        if (numericKey && numericKey !== strictKey && !target.has(numericKey)) {
+          target.set(numericKey, name);
         }
       }
     }
@@ -485,7 +584,7 @@ function enrichDocumentNodesWithPartyName(
   return nodes.map((node) => {
     const raw = (node.raw ?? {}) as Row;
     const code = resolvePartyCode(raw);
-    const normalizedCode = normalizePartyCode(code);
+    const normalizedCode = normalizePartyCodeStrict(code);
     const partyName = normalizedCode ? resolvePartyNameForContext(partyNameIndex, normalizedCode, context) : undefined;
 
     let sublabel = node.sublabel;
@@ -872,17 +971,19 @@ export default function Home() {
           pageSize: searchContext.pageSize,
         };
         const docsPageSize = 500;
-        const primaryFilters: Record<string, string> =
-          activeResource === "fornitori" ? { cliforfatt: ownerCode } : { clifordest: ownerCode };
-        const fallbackFilters: Record<string, string> =
-          activeResource === "fornitori" ? { clifordest: ownerCode } : { cliforfatt: ownerCode };
+        // Use cliforfatt as primary for both customers and suppliers: this field
+        // maps to the main party on the document and is well-supported by the
+        // remote API, returning enriched JSON with party names that let our
+        // client-side filter disambiguate leading-zero collisions (e.g. 003 vs 3).
+        const primaryFilters: Record<string, string> = { cliforfatt: ownerCode };
+        const fallbackFilters: Record<string, string> = { clifordest: ownerCode };
 
         const getTargetedOrders = async (filters: Record<string, string>): Promise<Row[]> =>
           fetchAllPages(
             {
               ...baseOrderRequest,
               filters: { ...filters },
-              extendedMode: false,
+              extendedMode: true,
               pageSize: docsPageSize,
             },
             searchContext.maxPages
@@ -892,7 +993,7 @@ export default function Home() {
           fetchLocalRows({
             ...baseOrderRequest,
             filters: { ...filters },
-            extendedMode: false,
+            extendedMode: true,
             pageNumber: 0,
             pageSize: docsPageSize,
           });
@@ -921,7 +1022,7 @@ export default function Home() {
 
         // FIX: Apply client-side filtering to ensure documents belong to the selected owner
         // This prevents showing invoices/orders from other customers due to API filter mismatches
-        docs = filterDocsByOwnerCode(docs, ownerCode);
+        docs = filterDocsByOwnerCode(docs, ownerCode, ownerLabel, partyNameByCode, activeResource);
 
         const classFolders =
           docs.length > 0

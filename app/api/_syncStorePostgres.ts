@@ -612,14 +612,12 @@ function buildResourceFilterDescriptors(resource: SyncResource, filters: Record<
                 WHEN NULLIF(TRIM(COALESCE(
                   raw_json::jsonb->>'cliForDest',
                   raw_json::jsonb->>'clifordest',
-                  raw_json::jsonb->>'cli_for_dest',
-                  raw_json::jsonb#>>'{clienteFornitoreMG,cliFor}'
+                  raw_json::jsonb->>'cli_for_dest'
                 )), '') ~ '^[0-9]+$'
                 THEN NULLIF(TRIM(COALESCE(
                   raw_json::jsonb->>'cliForDest',
                   raw_json::jsonb->>'clifordest',
-                  raw_json::jsonb->>'cli_for_dest',
-                  raw_json::jsonb#>>'{clienteFornitoreMG,cliFor}'
+                  raw_json::jsonb->>'cli_for_dest'
                 )), '')::bigint
                 ELSE NULL
               END = $${param}
